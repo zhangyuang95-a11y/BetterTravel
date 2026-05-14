@@ -8,6 +8,7 @@ Full source understanding is mandatory before story planning or drafting.
 - Exclude generated folders: `analysis/`, `drafts/`, `logs/`, `tool/`, `output/`, `jianying/`, `capcut/`, `.git/`, `.venv/`, `__pycache__/`.
 - Sort source material by metadata creation time first, filename timecode second, and stable folder order third.
 - Write inventory output to `analysis/material_inventory.json` when using the CLI.
+- Read `trip-notes.md` when present. Prefer notes that map each filename to date/time, location, what just happened, where the traveler is going now, and what comes after.
 
 ## Per-Video Output
 
@@ -22,6 +23,7 @@ Each JSON must cover the full timeline from `0` to video end. Do not leave uncov
 Required content:
 
 - source path, asset id, duration, creation time, chronological order
+- trip context from speech or notes: date/time, previous event, current destination, next plan
 - dense visual observations every 2-3 seconds
 - adaptive extra observations around speech, scene changes, strong action, strong emotion, important visuals, and bad frames
 - 10-second summary blocks

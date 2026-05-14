@@ -40,25 +40,27 @@ Project media belongs in the project root or user-chosen source folders. Generat
 3. Each source-understanding JSON must include event line, emotion line, music line, dense visual observations, 10-second summaries, speech/environment-sound notes, quality flags, reusable ranges, reject ranges, and edit roles.
 4. Generate `analysis/material_map.json` and `analysis/story_outline.json` before creating any draft.
 5. Organize the main story by time and event. The AI chooses the final duration in the 10-30 minute range, usually 12-18 minutes when material supports it.
-6. In the main edit, one source video may appear only once and as one continuous range. The opening preview may reuse footage.
-7. The first 0-6 seconds must use the strongest available visual/reaction/action with hook text.
-8. The first 0-20 seconds must be a dense preview gallery or rapid sequence that proves the video is worth watching.
-9. Remove black frames, waste shots, severe shake, severe blur, severe underexposure, unusable noise, and meaningless repetition.
-10. Generate cleaned subtitles for all human speech. Remove fillers and repeated empty phrases while preserving meaning.
-11. Use 3-5 BGM sections for long edits. Human voice wins: duck music under speech and preserve useful environment sound.
-12. Write `analysis/edit_quality_report.json` before delivery. If hard failures remain, stop and report repair steps instead of claiming the draft is ready.
+6. Use recorded context or `trip-notes.md` when available: date/time, what just happened, where the traveler is going now, and what comes after.
+7. In the main edit, one source video may appear only once and as one continuous range. The opening preview may reuse footage.
+8. The first 0-6 seconds must use the strongest available visual/reaction/action with hook text.
+9. The first 0-20 seconds must be a dense preview gallery or rapid sequence that proves the video is worth watching.
+10. Remove black frames, waste shots, severe shake, severe blur, severe underexposure, unusable noise, and meaningless repetition.
+11. Generate cleaned subtitles for all human speech. Remove fillers and repeated empty phrases while preserving meaning.
+12. Use 3-5 BGM sections for long edits. Human voice wins: duck music under speech and preserve useful environment sound.
+13. Write `analysis/edit_quality_report.json` before delivery. If hard failures remain, stop and report repair steps instead of claiming the draft is ready.
 
 ## Workflow
 
 1. Initialize the project with `scripts/bettertravel init`, or create the same folders manually.
 2. Inventory videos, photos, and BGM. Exclude generated folders such as `analysis/`, `drafts/`, `logs/`, `tool/`, `output/`, `jianying/`, and `capcut/`.
 3. Sort material by metadata creation time, filename timecode, and folder order.
-4. Use visual understanding and ASR to complete every source-understanding JSON before global planning.
-5. Build `material_map.json`, then `story_outline.json`. The outline must cite real source material and explain the selected duration.
-6. Create speech-safe clip ranges from transcript sentence/thought boundaries. J-cuts and L-cuts are allowed only when the complete spoken idea remains audible.
-7. Plan opening preview, main timeline, subtitles, BGM cues, ducking, title cards, route/place/price/tip cards, and supported effects.
-8. Generate VectCut/Jianying/CapCut draft data only after source understanding, material map, story outline, subtitles, BGM plan, and quality reports exist.
-9. Put final deliverables in `output/`: draft package or import instructions, master subtitles, delivery manifest, timeline JSON, and quality report.
+4. Read project notes such as `trip-notes.md` when present, especially per-clip date/time, previous event, current destination, and next plan.
+5. Use visual understanding and ASR to complete every source-understanding JSON before global planning.
+6. Build `material_map.json`, then `story_outline.json`. The outline must cite real source material and explain the selected duration.
+7. Create speech-safe clip ranges from transcript sentence/thought boundaries. J-cuts and L-cuts are allowed only when the complete spoken idea remains audible.
+8. Plan opening preview, main timeline, subtitles, BGM cues, ducking, title cards, route/place/price/tip cards, and supported effects.
+9. Generate VectCut/Jianying/CapCut draft data only after source understanding, material map, story outline, subtitles, BGM plan, and quality reports exist.
+10. Put final deliverables in `output/`: draft package or import instructions, master subtitles, delivery manifest, timeline JSON, and quality report.
 
 ## Default Providers
 
