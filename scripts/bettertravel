@@ -1,0 +1,518 @@
+#!/usr/bin/env python3
+"""Thin project helper CLI for the BetterTravel Codex skill."""
+
+from __future__ import annotations
+
+import argparse
+import datetime as _dt
+import json
+import os
+import platform
+import re
+import shutil
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+SKILL_DIR = SCRIPT_DIR.parent
+TEMPLATE_DIR = SKILL_DIR / "assets" / "project-template"
+
+PROJECT_DIRS = (
+    "analysis/source_understanding",
+    "analysis/transcripts",
+    "analysis/subtitles",
+    "drafts",
+    "logs",
+    "tool",
+    "output",
+    "music/bgm",
+    "music/licenses",
+)
+
+EXCLUDE_DIRS = {
+    ".git",
+    ".venv",
+    "__pycache__",
+    "analysis",
+    "drafts",
+    "logs",
+    "tool",
+    "output",
+    "jianying",
+    "capcut",
+}
+
+VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".avi", ".mkv", ".webm"}
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".webp", ".tif", ".tiff"}
+AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg"}
+MEDIA_EXTS = VIDEO_EXTS | IMAGE_EXTS | AUDIO_EXTS
+
+REQUIRED_ANALYSIS = (
+    "analysis/material_map.json",
+    "analysis/story_outline.json",
+    "analysis/bgm_selection.json",
+    "analysis/music_cues.json",
+    "analysis/audio_quality.json",
+    "analysis/black_frame_report.json",
+    "analysis/timeline_usage.json",
+    "analysis/edit_quality_report.json",
+    "analysis/subtitles/master.srt",
+)
+
+REQUIRED_DELIVERY = (
+    "output/delivery_manifest.json",
+)
+
+
+def info(message: str) -> None:
+    print(f"[bettertravel] {message}")
+
+
+def warn(message: str) -> None:
+    print(f"[warning] {message}")
+
+
+def fail(message: str) -> None:
+    print(f"[failure] {message}")
+
+
+def resolve_path(value: str | Path) -> Path:
+    return Path(value).expanduser().resolve()
+
+
+def project_path(args: argparse.Namespace) -> Path:
+    return resolve_path(args.project)
+
+
+def utc_now() -> str:
+    return _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
+
+
+def copy_if_missing(src: Path, dst: Path, *, force: bool = False) -> None:
+    if dst.exists() and not force:
+        return
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dst)
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    project = project_path(args)
+    project.mkdir(parents=True, exist_ok=True)
+
+    for rel in PROJECT_DIRS:
+        (project / rel).mkdir(parents=True, exist_ok=True)
+
+    for rel in ("config.yaml", ".env.example", ".gitignore"):
+        copy_if_missing(TEMPLATE_DIR / rel, project / rel, force=args.force)
+
+    info(f"initialized project: {project}")
+    info("created analysis/, drafts/, logs/, tool/, output/, music/bgm/, and music/licenses/")
+    if not (project / ".env").exists():
+        info("copy .env.example to .env and fill provider keys when model access is needed")
+    return 0
+
+
+def load_secret_store() -> Any:
+    sys.path.insert(0, str(SCRIPT_DIR))
+    import secret_store  # type: ignore
+
+    return secret_store
+
+
+def cmd_check_env(args: argparse.Namespace) -> int:
+    project = project_path(args)
+    env_file = resolve_path(args.env_file) if args.env_file else project / ".env"
+    os.environ["BETTERTRAVEL_ENV_FILE"] = str(env_file)
+
+    secret_store = load_secret_store()
+    ok = True
+    for name in ("ark", "speech"):
+        spec = secret_store.SECRETS[name]
+        lookup = secret_store.lookup_secret(name)
+        if lookup.value:
+            info(f"{spec.label} is configured via {lookup.env_var} in project .env")
+        else:
+            warn(f"{spec.label} is not configured in {env_file}")
+            ok = False
+
+    return 0 if ok else 1
+
+
+def check_url(url: str, timeout: float = 2.0) -> tuple[bool, str]:
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as response:
+            return True, f"HTTP {response.status}"
+    except urllib.error.HTTPError as exc:
+        return True, f"HTTP {exc.code}"
+    except Exception as exc:  # noqa: BLE001 - CLI reports concise diagnostics.
+        return False, str(exc)
+
+
+def find_vectcut(project: Path, explicit: str | None) -> Path | None:
+    candidates: list[Path] = []
+    if explicit:
+        candidates.append(resolve_path(explicit))
+    if os.environ.get("VECTCUTAPI_HOME"):
+        candidates.append(resolve_path(os.environ["VECTCUTAPI_HOME"]))
+    candidates.extend(
+        [
+            project / "tool" / "VectCutAPI",
+            project / "VectCutAPI",
+            Path.cwd() / "VectCutAPI",
+        ]
+    )
+    for candidate in candidates:
+        if (candidate / "capcut_server.py").is_file() or (candidate / "mcp_server.py").is_file():
+            return candidate
+    return None
+
+
+def find_editor_app() -> Path | None:
+    system = platform.system()
+    candidates: list[Path] = []
+    if system == "Darwin":
+        candidates = [
+            Path("/Applications/剪映专业版.app"),
+            Path("/Applications/JianyingPro.app"),
+            Path("/Applications/CapCut.app"),
+            Path("/Applications/VideoFusion-macOS.app"),
+        ]
+    elif system == "Windows":
+        roots = [os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"), os.environ.get("LOCALAPPDATA")]
+        for root in [Path(r) for r in roots if r]:
+            candidates.extend([root / "CapCut", root / "JianyingPro"])
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return None
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    project = project_path(args)
+    failures = 0
+
+    if sys.version_info >= (3, 10):
+        info(f"Python OK: {sys.version.split()[0]}")
+    else:
+        fail(f"Python 3.10+ required, found {sys.version.split()[0]}")
+        failures += 1
+
+    for binary in ("ffmpeg", "ffprobe"):
+        found = shutil.which(binary)
+        if found:
+            info(f"{binary} OK: {found}")
+        else:
+            fail(f"{binary} not found on PATH")
+            failures += 1
+
+    vectcut = find_vectcut(project, args.vectcut)
+    if vectcut:
+        info(f"VectCutAPI found: {vectcut}")
+    else:
+        warn("VectCutAPI not found; draft generation can still be planned but not sent to the local API")
+
+    reachable, detail = check_url(args.api_base_url)
+    if reachable:
+        info(f"VectCutAPI HTTP reachable at {args.api_base_url}: {detail}")
+    else:
+        warn(f"VectCutAPI HTTP not reachable at {args.api_base_url}: {detail}")
+
+    editor = find_editor_app()
+    if editor:
+        info(f"Jianying/CapCut app found: {editor}")
+    else:
+        warn("Jianying/CapCut app not found in common locations")
+
+    return 0 if failures == 0 else 1
+
+
+def should_skip_dir(path: Path, project: Path) -> bool:
+    try:
+        rel_parts = path.relative_to(project).parts
+    except ValueError:
+        return True
+    return any(part in EXCLUDE_DIRS for part in rel_parts)
+
+
+def iter_media(project: Path) -> list[Path]:
+    files: list[Path] = []
+    for path in project.rglob("*"):
+        if path.is_dir():
+            continue
+        if should_skip_dir(path.parent, project):
+            continue
+        if path.suffix.lower() in MEDIA_EXTS:
+            files.append(path)
+    return sorted(files, key=lambda p: (p.stat().st_mtime, str(p).lower()))
+
+
+def asset_kind(path: Path) -> str:
+    suffix = path.suffix.lower()
+    if suffix in VIDEO_EXTS:
+        return "video"
+    if suffix in IMAGE_EXTS:
+        return "image"
+    if suffix in AUDIO_EXTS:
+        return "audio"
+    return "other"
+
+
+def safe_id(index: int, path: Path, kind: str) -> str:
+    stem = re.sub(r"[^A-Za-z0-9_-]+", "_", path.stem).strip("_").lower()
+    if not stem:
+        stem = kind
+    return f"{kind}_{index:04d}_{stem[:48]}"
+
+
+def inventory_payload(project: Path) -> dict[str, Any]:
+    media = iter_media(project)
+    counters = {"video": 0, "image": 0, "audio": 0, "other": 0}
+    assets: list[dict[str, Any]] = []
+    for path in media:
+        kind = asset_kind(path)
+        counters[kind] += 1
+        stat = path.stat()
+        assets.append(
+            {
+                "asset_id": safe_id(counters[kind], path, kind),
+                "kind": kind,
+                "path": str(path),
+                "relative_path": str(path.relative_to(project)),
+                "bytes": stat.st_size,
+                "mtime": _dt.datetime.fromtimestamp(stat.st_mtime, _dt.timezone.utc).isoformat(timespec="seconds"),
+            }
+        )
+    return {
+        "generated_at": utc_now(),
+        "project": str(project),
+        "counts": counters,
+        "assets": assets,
+    }
+
+
+def cmd_inventory(args: argparse.Namespace) -> int:
+    project = project_path(args)
+    payload = inventory_payload(project)
+    output = resolve_path(args.output) if args.output else project / "analysis" / "material_inventory.json"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    counts = payload["counts"]
+    info(
+        "inventory written: "
+        f"{output} ({counts['video']} videos, {counts['image']} images, {counts['audio']} audio files)"
+    )
+    return 0
+
+
+def load_json(path: Path) -> Any | None:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def has_any_key(data: Any, names: set[str]) -> bool:
+    if isinstance(data, dict):
+        if any(name in data for name in names):
+            return True
+        return any(has_any_key(value, names) for value in data.values())
+    if isinstance(data, list):
+        return any(has_any_key(value, names) for value in data)
+    return False
+
+
+def cmd_validate(args: argparse.Namespace) -> int:
+    project = project_path(args)
+    failures: list[str] = []
+    warnings: list[str] = []
+
+    if not project.exists():
+        fail(f"project does not exist: {project}")
+        return 1
+
+    videos = [path for path in iter_media(project) if path.suffix.lower() in VIDEO_EXTS]
+    source_dir = project / "analysis" / "source_understanding"
+    source_jsons = sorted(source_dir.glob("*.json")) if source_dir.is_dir() else []
+
+    if not videos:
+        warnings.append("no source videos found; validation is limited")
+    elif len(source_jsons) != len(videos):
+        failures.append(f"expected {len(videos)} source_understanding JSON files, found {len(source_jsons)}")
+
+    for source_json in source_jsons:
+        data = load_json(source_json)
+        if data is None:
+            failures.append(f"invalid JSON: {source_json}")
+            continue
+        if not has_any_key(data, {"event_line", "eventLine", "events"}):
+            failures.append(f"missing event line: {source_json}")
+        if not has_any_key(data, {"emotion_line", "emotionLine", "emotions"}):
+            failures.append(f"missing emotion line: {source_json}")
+        if not has_any_key(data, {"music_line", "musicLine", "music"}):
+            failures.append(f"missing music line: {source_json}")
+
+    if videos or args.strict:
+        for rel in REQUIRED_ANALYSIS:
+            if not (project / rel).exists():
+                failures.append(f"missing required analysis file: {rel}")
+        for rel in REQUIRED_DELIVERY:
+            if not (project / rel).exists():
+                warnings.append(f"missing delivery file: {rel}")
+
+    for item in warnings:
+        warn(item)
+    for item in failures:
+        fail(item)
+
+    if failures:
+        fail("validation failed")
+        return 1
+    info("validation completed")
+    return 0
+
+
+def media_index(project: Path) -> dict[str, list[Path]]:
+    index: dict[str, list[Path]] = {}
+    for path in iter_media(project):
+        index.setdefault(path.name, []).append(path)
+    return index
+
+
+def looks_like_media_path(value: str) -> bool:
+    suffix = Path(value).suffix.lower()
+    return suffix in MEDIA_EXTS and (value.startswith("/") or re.match(r"^[A-Za-z]:[\\/]", value))
+
+
+def replace_missing_paths(obj: Any, index: dict[str, list[Path]], stats: dict[str, Any]) -> Any:
+    if isinstance(obj, dict):
+        return {key: replace_missing_paths(value, index, stats) for key, value in obj.items()}
+    if isinstance(obj, list):
+        return [replace_missing_paths(value, index, stats) for value in obj]
+    if isinstance(obj, str) and looks_like_media_path(obj):
+        current = Path(obj)
+        if current.exists():
+            stats["existing"] += 1
+            return obj
+        candidates = index.get(current.name, [])
+        if len(candidates) == 1:
+            replacement = str(candidates[0])
+            stats["replaced"].append({"from": obj, "to": replacement})
+            return replacement
+        if len(candidates) > 1:
+            stats["ambiguous"].append(obj)
+        else:
+            stats["unresolved"].append(obj)
+    return obj
+
+
+def cmd_fix_draft_paths(args: argparse.Namespace) -> int:
+    draft = resolve_path(args.draft)
+    project = project_path(args)
+    if not draft.is_dir():
+        fail(f"draft directory does not exist: {draft}")
+        return 1
+    if not project.is_dir():
+        fail(f"project directory does not exist: {project}")
+        return 1
+
+    index = media_index(project)
+    if not index:
+        fail(f"no project media found under {project}")
+        return 1
+
+    changed_files = 0
+    skipped_files = 0
+    aggregate = {"existing": 0, "replaced": [], "ambiguous": [], "unresolved": []}
+
+    for json_file in sorted(draft.rglob("*.json")):
+        try:
+            original_text = json_file.read_text(encoding="utf-8")
+            data = json.loads(original_text)
+        except Exception:
+            skipped_files += 1
+            continue
+
+        stats = {"existing": 0, "replaced": [], "ambiguous": [], "unresolved": []}
+        updated = replace_missing_paths(data, index, stats)
+        aggregate["existing"] += stats["existing"]
+        aggregate["replaced"].extend(stats["replaced"])
+        aggregate["ambiguous"].extend(stats["ambiguous"])
+        aggregate["unresolved"].extend(stats["unresolved"])
+
+        if stats["replaced"]:
+            changed_files += 1
+            if not args.dry_run:
+                if args.backup:
+                    backup = json_file.with_suffix(json_file.suffix + ".bak")
+                    if not backup.exists():
+                        backup.write_text(original_text, encoding="utf-8")
+                json_file.write_text(json.dumps(updated, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    info(f"checked draft JSON files under: {draft}")
+    info(f"changed files: {changed_files}, skipped non-JSON/encoded files: {skipped_files}")
+    info(f"replaced missing paths: {len(aggregate['replaced'])}")
+
+    if args.dry_run and aggregate["replaced"]:
+        info("dry run only; no files were modified")
+
+    if aggregate["ambiguous"]:
+        warn(f"ambiguous basenames not changed: {len(aggregate['ambiguous'])}")
+    if aggregate["unresolved"]:
+        warn(f"unresolved missing paths: {len(aggregate['unresolved'])}")
+        return 1
+
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="BetterTravel helper CLI for Codex travel-vlog projects.")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    init = subparsers.add_parser("init", help="Create a BetterTravel project structure.")
+    init.add_argument("--project", required=True, help="Project directory.")
+    init.add_argument("--force", action="store_true", help="Overwrite template config files if they already exist.")
+    init.set_defaults(func=cmd_init)
+
+    check_env = subparsers.add_parser("check-env", help="Check provider keys without printing them.")
+    check_env.add_argument("--project", required=True, help="Project directory.")
+    check_env.add_argument("--env-file", help="Optional .env path; defaults to PROJECT/.env.")
+    check_env.set_defaults(func=cmd_check_env)
+
+    doctor = subparsers.add_parser("doctor", help="Check local tools used by BetterTravel.")
+    doctor.add_argument("--project", required=True, help="Project directory.")
+    doctor.add_argument("--vectcut", help="Optional VectCutAPI directory.")
+    doctor.add_argument("--api-base-url", default="http://127.0.0.1:9001", help="VectCutAPI HTTP base URL.")
+    doctor.set_defaults(func=cmd_doctor)
+
+    inventory = subparsers.add_parser("inventory", help="Scan project media and write analysis/material_inventory.json.")
+    inventory.add_argument("--project", required=True, help="Project directory.")
+    inventory.add_argument("--output", help="Optional output JSON path.")
+    inventory.set_defaults(func=cmd_inventory)
+
+    validate = subparsers.add_parser("validate", help="Validate BetterTravel analysis and delivery artifacts.")
+    validate.add_argument("--project", required=True, help="Project directory.")
+    validate.add_argument("--strict", action="store_true", help="Require analysis files even when no source videos exist.")
+    validate.set_defaults(func=cmd_validate)
+
+    fix = subparsers.add_parser("fix-draft-paths", help="Repair missing media paths in draft JSON files by basename.")
+    fix.add_argument("--draft", required=True, help="Jianying/CapCut draft directory.")
+    fix.add_argument("--project", required=True, help="Project directory containing source media.")
+    fix.add_argument("--dry-run", action="store_true", help="Report replacements without modifying draft files.")
+    fix.add_argument("--no-backup", dest="backup", action="store_false", help="Do not create .bak files before editing JSON.")
+    fix.set_defaults(func=cmd_fix_draft_paths, backup=True)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

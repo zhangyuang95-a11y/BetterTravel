@@ -1,0 +1,4 @@
+interface:
+  display_name: "BetterTravel"
+  short_description: "Narrative-first travel vlog skill with a thin project CLI"
+  default_prompt: "Use $bettertravel to fully understand this travel media folder, generate source_understanding JSON, build material_map and story_outline, clean subtitles, plan BGM, run quality gates, and create a VectCut/剪映/CapCut draft."

@@ -1,0 +1,82 @@
+project:
+  title: "travel-vlog"
+  aspect_ratio: "16:9"
+  resolution: "1920x1080"
+  duration_minutes:
+    min: 10
+    max: 30
+    preferred: [12, 18]
+  opening:
+    strongest_hook_seconds: 6
+    preview_gallery_seconds: 20
+
+paths:
+  analysis: "analysis"
+  source_understanding: "analysis/source_understanding"
+  transcripts: "analysis/transcripts"
+  subtitles: "analysis/subtitles"
+  drafts: "drafts"
+  logs: "logs"
+  tool: "tool"
+  output: "output"
+  bgm: "music/bgm"
+  licenses: "music/licenses"
+  exclude_dirs:
+    - "analysis"
+    - "drafts"
+    - "logs"
+    - "tool"
+    - "output"
+    - "jianying"
+    - "capcut"
+
+providers:
+  visual_planning:
+    default: "volcengine-ark-doubao-big-model-2.0"
+    replaceable: true
+    env_keys: ["VOLCENGINE_ARK_API_KEY", "ARK_API_KEY"]
+  speech_recognition:
+    default: "doubao-speech-recognition-2.0"
+    replaceable: true
+    env_keys: ["DOUBAO_SPEECH_API_KEY", "VOLCENGINE_SPEECH_API_KEY"]
+  draft_backend:
+    default: "VectCutAPI HTTP"
+    base_url: "http://127.0.0.1:9001"
+    replaceable: true
+
+required_outputs:
+  before_story:
+    - "analysis/source_understanding/{asset_id}.json for every source video"
+    - "analysis/material_map.json"
+  before_draft:
+    - "analysis/story_outline.json"
+    - "analysis/subtitles/master.srt"
+    - "analysis/bgm_selection.json"
+    - "analysis/music_cues.json"
+    - "analysis/audio_quality.json"
+    - "analysis/black_frame_report.json"
+  delivery:
+    - "analysis/timeline_usage.json"
+    - "analysis/edit_quality_report.json"
+    - "output/delivery_manifest.json"
+
+editing_rules:
+  understand_all_sources_before_editing: true
+  source_understanding_must_cover_full_timeline: true
+  source_json_required_lines: ["event_line", "emotion_line", "music_line"]
+  main_edit_source_usage: "one_continuous_range_per_source_video"
+  opening_preview_may_reuse_sources: true
+  chronological_story_by_default: true
+  speech_cutting: "cut only at sentence or thought boundaries unless J/L cut preserves complete audio"
+  subtitles: "clean fillers and repeated empty phrases while preserving meaning"
+  bgm_sections_for_long_edits: [3, 5]
+  bgm_under_dialogue_db: [10, 18]
+  quality_failures:
+    - "missing source_understanding JSON"
+    - "timeline gaps in source understanding"
+    - "missing material_map or story_outline"
+    - "same source reused multiple times in main edit"
+    - "black frames or unusable bad footage in final edit"
+    - "speech cut before thought finishes"
+    - "BGM masks dialogue"
+    - "no new visual, information, or emotion beat for 90 seconds"
